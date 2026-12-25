@@ -31,10 +31,6 @@ import com.example.ui.theme.SkyCalm
 import com.example.ui.theme.SkyContainer
 import com.example.ui.theme.WarmApricotContainer
 import com.example.ui.theme.HoneyPeachTertiary
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -157,10 +153,8 @@ enum class GrowthStage(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class MoritaProfile(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val petName: String = "Morita",
     val girlfriendName: String = "Bonita",
@@ -178,8 +172,8 @@ data class MoritaProfile(
     val webOneClean: Boolean = false,
     val webTwoClean: Boolean = false,
     val webThreeClean: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val moodType: MoodType get() = MoodType.fromCode(currentMood)
     val growthStage: GrowthStage get() = GrowthStage.fromXp(xp)
@@ -188,10 +182,8 @@ data class MoritaProfile(
     val roomSpotless: Boolean get() = cleanCount == 5
 }
 
-@Keep
-@IgnoreExtraProperties
 data class DailyMission(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val detail: String = "",
     val category: String = MissionCategory.CUIDADO.name,
@@ -202,65 +194,57 @@ data class DailyMission(
     val completedDate: String = "",
     val customMission: Boolean = false,
     val sortOrder: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val categoryEnum: MissionCategory get() = MissionCategory.fromCode(category)
     val actionEnum: MissionActionType get() = MissionActionType.fromCode(actionType)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class MoodEntry(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val mood: String = MoodType.TRANQUILA.name,
     val energy: Long = 3L,
     val note: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val moodType: MoodType get() = MoodType.fromCode(mood)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class FeelingNote(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val content: String = "",
     val moodTag: String = MoodType.TRANQUILA.name,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val moodType: MoodType get() = MoodType.fromCode(moodTag)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class ComfortItem(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val title: String = "",
     val detail: String = "",
     val category: String = ComfortCategory.CARINO.name,
     val neededNow: Boolean = false,
     val fulfilled: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val categoryEnum: ComfortCategory get() = ComfortCategory.fromCode(category)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class PhotoFrame(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val slotIndex: Long = 0L,
     val title: String = "",
     val caption: String = "",
     val presetArt: String = PresetFrameArt.SUNSET.name,
     val localPhotoName: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
 ) {
     val presetEnum: PresetFrameArt get() = PresetFrameArt.fromCode(presetArt)
 }

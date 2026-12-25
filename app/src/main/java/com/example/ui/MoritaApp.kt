@@ -30,11 +30,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -42,7 +42,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -50,47 +49,36 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
 import com.example.data.GrowthStage
 import com.example.data.MoritaProfile
 import com.example.data.MoritaRepository
 import com.example.data.PetStylePreferences
 import com.example.data.UiState
-import com.example.ui.auth.AuthScreen
-import com.example.ui.auth.signOutUser
 import com.example.ui.screens.ComfortScreen
 import com.example.ui.screens.LivingRoomScreen
 import com.example.ui.screens.MissionsScreen
 import com.example.ui.screens.MoodScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.PaseoScreen
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
+
+private const val LOCAL_USER_ID = "local_user"
 
 enum class MoritaTab(
     val label: String,
@@ -110,46 +98,7 @@ fun MoritaApp(
     isDarkMode: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-            isDarkMode = isDarkMode,
-            onToggleDarkMode = onToggleDarkMode,
-        )
-    } else {
-        key(user.uid) {
-            AuthenticatedMoritaShell(
-                currentUserId = user.uid,
-                userEmail = user.email.orEmpty(),
-                isDarkMode = isDarkMode,
-                onToggleDarkMode = onToggleDarkMode,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedMoritaShell(
-    currentUserId: String,
-    userEmail: String,
-    isDarkMode: Boolean,
-    onToggleDarkMode: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
+    val currentUserId = LOCAL_USER_ID
     val viewModel: MoritaViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -157,11 +106,9 @@ private fun AuthenticatedMoritaShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 val initialStyle = PetStylePreferences.load(app, currentUserId)
                 MoritaViewModel(
-                    repository = MoritaRepository(db),
+                    repository = MoritaRepository(app),
                     currentUserId = currentUserId,
                     initialStyle = initialStyle,
                     onPersistStyle = { updated -> PetStylePreferences.save(app, currentUserId, updated) },
@@ -297,24 +244,10 @@ private fun AuthenticatedMoritaShell(
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background),
                 ) {
-                    when (val pState = profileState) {
-                        is UiState.Loading -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        "Preparando Lumar...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-
-                        is UiState.Error -> {
+                    val pState = profileState
+                    val loadedProfile = (pState as? UiState.Success)?.data
+                    when {
+                        pState is UiState.Error -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -340,7 +273,23 @@ private fun AuthenticatedMoritaShell(
                             }
                         }
 
-                        is UiState.Success -> {
+                        loadedProfile == null -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        "Preparando Lumar...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
                             if (showPaseo) {
                                 PaseoScreen(
                                     profile = profile,
@@ -423,17 +372,12 @@ private fun AuthenticatedMoritaShell(
     if (showSettings) {
         SettingsDialog(
             profile = profile,
-            userEmail = userEmail,
             isDarkMode = isDarkMode,
             onToggleDarkMode = onToggleDarkMode,
             onDismiss = { showSettings = false },
             onSaveNames = { petName, gfName ->
                 viewModel.updateNames(petName, gfName)
                 showSettings = false
-            },
-            onSignOut = {
-                showSettings = false
-                signOutUser(credentialManager, scope)
             },
         )
     }
@@ -485,12 +429,10 @@ private fun LevelUpDialog(
 @Composable
 private fun SettingsDialog(
     profile: MoritaProfile,
-    userEmail: String,
     isDarkMode: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSaveNames: (petName: String, girlfriendName: String) -> Unit,
-    onSignOut: () -> Unit,
 ) {
     var petName by remember(profile.petName) { mutableStateOf(profile.petName) }
     var gfName by remember(profile.girlfriendName) { mutableStateOf(profile.girlfriendName) }
@@ -537,24 +479,11 @@ private fun SettingsDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (userEmail.isNotBlank()) {
-                    Text(
-                        text = "Sesión: $userEmail",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sign_out_button"),
-                ) {
-                    Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("Cerrar sesión")
-                }
+                Text(
+                    text = "Todo se guarda directamente en este celular.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         confirmButton = {

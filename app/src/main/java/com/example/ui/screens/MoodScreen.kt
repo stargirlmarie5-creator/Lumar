@@ -48,8 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.MoodEntry
 import com.example.data.MoodType
 import com.example.data.MoritaProfile
-import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -349,7 +349,7 @@ fun MoodScreen(
             }
         } else {
             items(moods.take(15), key = { it.id }) { entry ->
-                val ts = (entry.createdAt ?: Timestamp.now()).toDate()
+                val ts = Date(entry.createdAt ?: System.currentTimeMillis())
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,

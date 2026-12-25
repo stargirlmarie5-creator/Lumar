@@ -1,407 +1,269 @@
 package com.example.data
 
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
-import kotlinx.coroutines.CancellationException
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
-class MoritaRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth,
-) {
-    private fun requireUserId(expectedUid: String): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("Debes iniciar sesión con Google para guardar tus datos.")
-        check(uid == expectedUid) { "La sesión cambió; operación cancelada." }
-        return uid
-    }
+class MoritaRepository(context: Context) {
+
+    private val storageFile = File(context.applicationContext.filesDir, FILE_NAME)
+    private val mutex = Mutex()
+
+    private val _profile = MutableStateFlow<MoritaProfile?>(null)
+    private val _missions = MutableStateFlow<List<DailyMission>>(emptyList())
+    private val _moods = MutableStateFlow<List<MoodEntry>>(emptyList())
+    private val _notes = MutableStateFlow<List<FeelingNote>>(emptyList())
+    private val _comforts = MutableStateFlow<List<ComfortItem>>(emptyList())
+    private val _frames = MutableStateFlow<List<PhotoFrame>>(emptyList())
 
     private fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun nowMillis(): Long = System.currentTimeMillis()
 
-    fun observeProfile(userId: String): Flow<MoritaProfile?> = flow {
-        val uid = requireUserId(userId)
-        val docRef = userDoc(uid)
-        emitAll(
-            docRef.snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(
-                        MoritaProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+    private fun newId(prefix: String): String = "${prefix}_${UUID.randomUUID().toString().take(12)}"
+
+    fun observeProfile(userId: String): Flow<MoritaProfile?> = _profile.asStateFlow()
+
+    fun observeMissions(userId: String): Flow<List<DailyMission>> = _missions.asStateFlow()
+
+    fun observeMoods(userId: String): Flow<List<MoodEntry>> = _moods.asStateFlow()
+
+    fun observeNotes(userId: String): Flow<List<FeelingNote>> = _notes.asStateFlow()
+
+    fun observeComforts(userId: String): Flow<List<ComfortItem>> = _comforts.asStateFlow()
+
+    fun observeFrames(userId: String): Flow<List<PhotoFrame>> = _frames.asStateFlow()
+
+    suspend fun ensureInitialized(userId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val today = todayDateKey()
+                val now = nowMillis()
+
+                if (storageFile.exists()) {
+                    loadFromDisk(userId, today, now)
+                } else {
+                    val profile = MoritaProfile(
+                        id = userId,
+                        userId = userId,
+                        petName = "Morita",
+                        girlfriendName = "Bonita",
+                        xp = 0L,
+                        foodCount = 4L,
+                        hunger = 68L,
+                        happiness = 82L,
+                        currentMood = MoodType.ENAMORADA.name,
+                        currentMoodNote = "¡Qué bonito que estés aquí hoy!",
+                        currentEnergy = 4L,
+                        lastMissionResetDate = today,
+                        streakDays = 1L,
+                        rugOneClean = false,
+                        rugTwoClean = false,
+                        webOneClean = false,
+                        webTwoClean = false,
+                        webThreeClean = false,
+                        createdAt = now,
+                        updatedAt = now,
                     )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.GET, docRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    fun observeMissions(userId: String): Flow<List<DailyMission>> = flow {
-        val uid = requireUserId(userId)
-        val colRef = userDoc(uid).collection("missions")
-        emitAll(
-            colRef.orderBy("sortOrder", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        DailyMission::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, colRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    fun observeMoods(userId: String): Flow<List<MoodEntry>> = flow {
-        val uid = requireUserId(userId)
-        val colRef = userDoc(uid).collection("moods")
-        emitAll(
-            colRef.orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        MoodEntry::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, colRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    fun observeNotes(userId: String): Flow<List<FeelingNote>> = flow {
-        val uid = requireUserId(userId)
-        val colRef = userDoc(uid).collection("notes")
-        emitAll(
-            colRef.orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        FeelingNote::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, colRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    fun observeComforts(userId: String): Flow<List<ComfortItem>> = flow {
-        val uid = requireUserId(userId)
-        val colRef = userDoc(uid).collection("comforts")
-        emitAll(
-            colRef.orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        ComfortItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, colRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    fun observeFrames(userId: String): Flow<List<PhotoFrame>> = flow {
-        val uid = requireUserId(userId)
-        val colRef = userDoc(uid).collection("frames")
-        emitAll(
-            colRef.orderBy("slotIndex", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        PhotoFrame::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, colRef.path, uid)
-                    throw error
-                },
-        )
-    }
-
-    private fun logStreamErrorIfActive(
-        error: Throwable,
-        operation: OperationType,
-        path: String,
-        uid: String,
-    ) {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val target = firestoreError ?: (error as? Exception)
-        if (target != null && auth.currentUser?.uid == uid) {
-            handleFirestoreError(target, operation, path)
-        }
-    }
-
-    suspend fun ensureInitialized(userId: String): Result<Unit> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val profileRef = userDoc(uid)
-            path = profileRef.path
-            val today = todayDateKey()
-            val profileSnap = profileRef.get().await()
-
-            if (!profileSnap.exists()) {
-                val payload = mapOf(
-                    "userId" to uid,
-                    "petName" to "Morita",
-                    "girlfriendName" to "Bonita",
-                    "xp" to 0L,
-                    "foodCount" to 4L,
-                    "hunger" to 68L,
-                    "happiness" to 82L,
-                    "currentMood" to MoodType.ENAMORADA.name,
-                    "currentMoodNote" to "¡Qué bonito que estés aquí hoy!",
-                    "currentEnergy" to 4L,
-                    "lastMissionResetDate" to today,
-                    "streakDays" to 1L,
-                    "rugOneClean" to false,
-                    "rugTwoClean" to false,
-                    "webOneClean" to false,
-                    "webTwoClean" to false,
-                    "webThreeClean" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                profileRef.set(payload).await()
-            } else {
-                val lastReset = profileSnap.getString("lastMissionResetDate").orEmpty()
-                if (lastReset.isNotBlank() && lastReset != today) {
-                    resetDailyItemsInternal(uid, today)
-                }
-            }
-
-            // Seed missions if empty, or update exact legacy wording on untouched seed docs
-            val missionsSnap = profileRef.collection("missions").get().await()
-            if (missionsSnap.isEmpty) {
-                val batch = db.batch()
-                MoritaSeeds.defaultMissions.forEach { seed ->
-                    val docRef = profileRef.collection("missions").document(seed.docId)
-                    batch.set(
-                        docRef,
-                        mapOf(
-                            "title" to seed.title,
-                            "detail" to seed.detail,
-                            "category" to seed.category.name,
-                            "actionType" to seed.actionType.name,
-                            "xpReward" to seed.xpReward,
-                            "foodReward" to seed.foodReward,
-                            "completed" to false,
-                            "completedDate" to "",
-                            "customMission" to false,
-                            "sortOrder" to seed.sortOrder,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
-                }
-                batch.commit().await()
-            } else {
-                val seedById = MoritaSeeds.defaultMissions.associateBy { it.docId }
-                val legacyTitles = setOf(
-                    "Lavar su piercing",
-                    "Decirle “te amo” a tu novia",
-                    "Mandarle una foto de lo que haces",
-                    "Recordarle tomar agüita",
-                    "Preguntarle cómo durmió",
-                    "Darle un abrazo o mensaje tierno",
-                )
-                val batch = db.batch()
-                var changed = false
-                missionsSnap.documents.forEach { doc ->
-                    val seed = seedById[doc.id]
-                    if (seed != null && doc.getString("title") in legacyTitles) {
-                        batch.update(
-                            doc.reference,
-                            mapOf(
-                                "title" to seed.title,
-                                "detail" to seed.detail,
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                            ),
+                    val missions = MoritaSeeds.defaultMissions.map { seed ->
+                        DailyMission(
+                            id = seed.docId,
+                            title = seed.title,
+                            detail = seed.detail,
+                            category = seed.category.name,
+                            actionType = seed.actionType.name,
+                            xpReward = seed.xpReward,
+                            foodReward = seed.foodReward,
+                            completed = false,
+                            completedDate = "",
+                            customMission = false,
+                            sortOrder = seed.sortOrder,
+                            createdAt = now,
+                            updatedAt = now,
                         )
-                        changed = true
                     }
-                }
-                if (changed) batch.commit().await()
-            }
-
-            // Seed comfort items if empty, or update exact legacy wording on untouched seed docs
-            val comfortsSnap = profileRef.collection("comforts").get().await()
-            if (comfortsSnap.isEmpty) {
-                val batch = db.batch()
-                MoritaSeeds.defaultComforts.forEach { seed ->
-                    val docRef = profileRef.collection("comforts").document(seed.docId)
-                    batch.set(
-                        docRef,
-                        mapOf(
-                            "title" to seed.title,
-                            "detail" to seed.detail,
-                            "category" to seed.category.name,
-                            "neededNow" to seed.neededNow,
-                            "fulfilled" to false,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
-                }
-                batch.commit().await()
-            } else {
-                val seedById = MoritaSeeds.defaultComforts.associateBy { it.docId }
-                val legacyDetails = setOf(
-                    "Sin prisas, solo sentir que estoy segura contigo.",
-                    "Dime algo que te guste de mí o cuánto me quieres.",
-                    "Algo dulce o un chocolatito caliente me alegra el alma.",
-                    "Manta calientita, lucecitas y nuestra serie favorita.",
-                    "Solo que me abraces y me escuches sin juzgar.",
-                    "Escuchar tu voz unos minutos me tranquiliza muchísimo.",
-                )
-                val batch = db.batch()
-                var changed = false
-                comfortsSnap.documents.forEach { doc ->
-                    val seed = seedById[doc.id]
-                    if (seed != null && doc.getString("detail") in legacyDetails) {
-                        batch.update(
-                            doc.reference,
-                            mapOf(
-                                "title" to seed.title,
-                                "detail" to seed.detail,
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                            ),
+                    val comforts = MoritaSeeds.defaultComforts.map { seed ->
+                        ComfortItem(
+                            id = seed.docId,
+                            title = seed.title,
+                            detail = seed.detail,
+                            category = seed.category.name,
+                            neededNow = seed.neededNow,
+                            fulfilled = false,
+                            createdAt = now,
+                            updatedAt = now,
                         )
-                        changed = true
                     }
+                    val frames = MoritaSeeds.defaultFrames.map { seed ->
+                        PhotoFrame(
+                            id = seed.docId,
+                            slotIndex = seed.slotIndex,
+                            title = seed.title,
+                            caption = seed.caption,
+                            presetArt = seed.presetArt.name,
+                            localPhotoName = "",
+                            createdAt = now,
+                            updatedAt = now,
+                        )
+                    }
+                    _profile.value = profile
+                    _missions.value = missions
+                    _moods.value = emptyList()
+                    _notes.value = emptyList()
+                    _comforts.value = comforts
+                    _frames.value = frames
+                    saveToDiskLocked()
                 }
-                if (changed) batch.commit().await()
             }
-
-            // Seed 3 living room photo frames if empty
-            val framesSnap = profileRef.collection("frames").limit(1).get().await()
-            if (framesSnap.isEmpty) {
-                val batch = db.batch()
-                MoritaSeeds.defaultFrames.forEach { seed ->
-                    val docRef = profileRef.collection("frames").document(seed.docId)
-                    batch.set(
-                        docRef,
-                        mapOf(
-                            "slotIndex" to seed.slotIndex,
-                            "title" to seed.title,
-                            "caption" to seed.caption,
-                            "presetArt" to seed.presetArt.name,
-                            "localPhotoName" to "",
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
-                }
-                batch.commit().await()
-            }
-
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
         }
     }
 
-    private suspend fun resetDailyItemsInternal(uid: String, today: String) {
-        val profileRef = userDoc(uid)
-        val missions = profileRef.collection("missions").get().await()
-        val batch = db.batch()
-        missions.documents.forEach { doc ->
-            if (doc.getBoolean("completed") == true) {
-                batch.update(
-                    doc.reference,
-                    mapOf(
-                        "completed" to false,
-                        "completedDate" to "",
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
+    private fun loadFromDisk(userId: String, today: String, now: Long) {
+        val raw = runCatching { JSONObject(storageFile.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: run {
+                storageFile.delete()
+                return
+            }
+
+        var profile = raw.optJSONObject("profile")?.toProfile(userId) ?: MoritaProfile(
+            id = userId,
+            userId = userId,
+            lastMissionResetDate = today,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        var missions = raw.optJSONArray("missions")?.toList { it.toMission() }
+            ?.sortedBy { it.sortOrder }
+            .orEmpty()
+        if (missions.isEmpty()) {
+            missions = MoritaSeeds.defaultMissions.map { seed ->
+                DailyMission(
+                    id = seed.docId,
+                    title = seed.title,
+                    detail = seed.detail,
+                    category = seed.category.name,
+                    actionType = seed.actionType.name,
+                    xpReward = seed.xpReward,
+                    foodReward = seed.foodReward,
+                    sortOrder = seed.sortOrder,
+                    createdAt = now,
+                    updatedAt = now,
                 )
             }
         }
-        batch.update(
-            profileRef,
-            mapOf(
-                "lastMissionResetDate" to today,
-                "streakDays" to FieldValue.increment(1L),
-                "rugOneClean" to false,
-                "rugTwoClean" to false,
-                "webOneClean" to false,
-                "webTwoClean" to false,
-                "webThreeClean" to false,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-        )
-        batch.commit().await()
+
+        val moods = raw.optJSONArray("moods")?.toList { it.toMoodEntry() }
+            ?.sortedByDescending { it.createdAt ?: 0L }
+            .orEmpty()
+
+        val notes = raw.optJSONArray("notes")?.toList { it.toNote() }
+            ?.sortedByDescending { it.updatedAt ?: it.createdAt ?: 0L }
+            .orEmpty()
+
+        var comforts = raw.optJSONArray("comforts")?.toList { it.toComfortItem() }
+            ?.sortedByDescending { it.createdAt ?: 0L }
+            .orEmpty()
+        if (comforts.isEmpty()) {
+            comforts = MoritaSeeds.defaultComforts.map { seed ->
+                ComfortItem(
+                    id = seed.docId,
+                    title = seed.title,
+                    detail = seed.detail,
+                    category = seed.category.name,
+                    neededNow = seed.neededNow,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            }
+        }
+
+        var frames = raw.optJSONArray("frames")?.toList { it.toPhotoFrame() }
+            ?.sortedBy { it.slotIndex }
+            .orEmpty()
+        if (frames.isEmpty()) {
+            frames = MoritaSeeds.defaultFrames.map { seed ->
+                PhotoFrame(
+                    id = seed.docId,
+                    slotIndex = seed.slotIndex,
+                    title = seed.title,
+                    caption = seed.caption,
+                    presetArt = seed.presetArt.name,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            }
+        }
+
+        var changed = false
+        if (profile.lastMissionResetDate.isNotBlank() && profile.lastMissionResetDate != today) {
+            missions = missions.map { m ->
+                if (m.completed) m.copy(completed = false, completedDate = "", updatedAt = now) else m
+            }
+            profile = profile.copy(
+                lastMissionResetDate = today,
+                streakDays = profile.streakDays + 1L,
+                rugOneClean = false,
+                rugTwoClean = false,
+                webOneClean = false,
+                webTwoClean = false,
+                webThreeClean = false,
+                updatedAt = now,
+            )
+            changed = true
+        }
+
+        _profile.value = profile
+        _missions.value = missions
+        _moods.value = moods
+        _notes.value = notes
+        _comforts.value = comforts
+        _frames.value = frames
+
+        if (changed) saveToDiskLocked()
     }
 
-    suspend fun feedMorita(userId: String, profile: MoritaProfile, snack: SnackType): Result<Boolean> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid)
-            path = docRef.path
-            if (profile.foodCount < snack.cost) {
-                return Result.failure(IllegalStateException("No tienes suficientes bayitas todavía."))
-            }
-            val oldStage = profile.growthStage
-            val newXp = (profile.xp + snack.xpGain).coerceAtMost(1_000_000L)
-            val newFood = (profile.foodCount - snack.cost).coerceAtLeast(0L)
-            val newHunger = (profile.hunger + snack.hungerGain).coerceIn(0L, 100L)
-            val newHappiness = (profile.happiness + snack.happinessGain).coerceIn(0L, 100L)
-            docRef.update(
-                mapOf(
-                    "xp" to newXp,
-                    "foodCount" to newFood,
-                    "hunger" to newHunger,
-                    "happiness" to newHappiness,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            val leveledUp = GrowthStage.fromXp(newXp).level > oldStage.level
-            Result.success(leveledUp)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+    private fun saveToDiskLocked() {
+        val root = JSONObject().apply {
+            _profile.value?.let { put("profile", it.toJson()) }
+            put("missions", JSONArray().apply { _missions.value.forEach { put(it.toJson()) } })
+            put("moods", JSONArray().apply { _moods.value.forEach { put(it.toJson()) } })
+            put("notes", JSONArray().apply { _notes.value.forEach { put(it.toJson()) } })
+            put("comforts", JSONArray().apply { _comforts.value.forEach { put(it.toJson()) } })
+            put("frames", JSONArray().apply { _frames.value.forEach { put(it.toJson()) } })
+        }
+        val parent = storageFile.parentFile ?: return
+        if (!parent.exists()) parent.mkdirs()
+        val tmpFile = File(parent, "${storageFile.name}.tmp")
+        tmpFile.writeText(root.toString(), Charsets.UTF_8)
+        if (!tmpFile.renameTo(storageFile)) {
+            storageFile.writeText(root.toString(), Charsets.UTF_8)
+            tmpFile.delete()
         }
     }
+
+    suspend fun feedMorita(userId: String, profile: MoritaProfile, snack: SnackType): Result<Boolean> =
+        spendBerriesForReward(
+            userId = userId,
+            profile = profile,
+            berryCost = snack.cost,
+            xpGain = snack.xpGain,
+            hungerGain = snack.hungerGain,
+            happinessGain = snack.happinessGain,
+        )
 
     suspend fun spendBerriesForReward(
         userId: String,
@@ -410,155 +272,116 @@ class MoritaRepository(
         xpGain: Int = 0,
         hungerGain: Int = 0,
         happinessGain: Int = 0,
-    ): Result<Boolean> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid)
-            path = docRef.path
-            if (profile.foodCount < berryCost) {
-                return Result.failure(IllegalStateException("No tienes suficientes bayitas todavía."))
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val cur = _profile.value ?: profile
+                if (cur.foodCount < berryCost) {
+                    throw IllegalStateException("No tienes suficientes bayitas todavía.")
+                }
+                val oldStage = cur.growthStage
+                val newXp = (cur.xp + xpGain).coerceAtMost(1_000_000L)
+                _profile.value = cur.copy(
+                    xp = newXp,
+                    foodCount = (cur.foodCount - berryCost).coerceAtLeast(0L),
+                    hunger = (cur.hunger + hungerGain).coerceIn(0L, 100L),
+                    happiness = (cur.happiness + happinessGain).coerceIn(0L, 100L),
+                    updatedAt = nowMillis(),
+                )
+                saveToDiskLocked()
+                GrowthStage.fromXp(newXp).level > oldStage.level
             }
-            val oldStage = profile.growthStage
-            val newXp = (profile.xp + xpGain).coerceAtMost(1_000_000L)
-            val newFood = (profile.foodCount - berryCost).coerceAtLeast(0L)
-            val newHunger = (profile.hunger + hungerGain).coerceIn(0L, 100L)
-            val newHappiness = (profile.happiness + happinessGain).coerceIn(0L, 100L)
-            docRef.update(
-                mapOf(
-                    "xp" to newXp,
-                    "foodCount" to newFood,
-                    "hunger" to newHunger,
-                    "happiness" to newHappiness,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            val leveledUp = GrowthStage.fromXp(newXp).level > oldStage.level
-            Result.success(leveledUp)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
         }
     }
 
-    suspend fun petMorita(userId: String, profile: MoritaProfile): Result<Boolean> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid)
-            path = docRef.path
-            val oldStage = profile.growthStage
-            val newXp = (profile.xp + 2L).coerceAtMost(1_000_000L)
-            val newHappiness = (profile.happiness + 4L).coerceIn(0L, 100L)
-            docRef.update(
-                mapOf(
-                    "xp" to newXp,
-                    "happiness" to newHappiness,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(GrowthStage.fromXp(newXp).level > oldStage.level)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateNames(userId: String, petName: String, girlfriendName: String): Result<Unit> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanPet = petName.trim().take(30)
-            val cleanGf = girlfriendName.trim().take(30)
-            require(cleanPet.isNotEmpty() && cleanGf.isNotEmpty()) {
-                "Los nombres no pueden estar vacíos."
+    suspend fun petMorita(userId: String, profile: MoritaProfile): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    val cur = _profile.value ?: profile
+                    val oldStage = cur.growthStage
+                    val newXp = (cur.xp + 2L).coerceAtMost(1_000_000L)
+                    _profile.value = cur.copy(
+                        xp = newXp,
+                        happiness = (cur.happiness + 4L).coerceIn(0L, 100L),
+                        updatedAt = nowMillis(),
+                    )
+                    saveToDiskLocked()
+                    GrowthStage.fromXp(newXp).level > oldStage.level
+                }
             }
-            val docRef = userDoc(uid)
-            path = docRef.path
-            docRef.update(
-                mapOf(
-                    "petName" to cleanPet,
-                    "girlfriendName" to cleanGf,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
         }
-    }
+
+    suspend fun updateNames(userId: String, petName: String, girlfriendName: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    val cleanPet = petName.trim().take(30)
+                    val cleanGf = girlfriendName.trim().take(30)
+                    require(cleanPet.isNotEmpty() && cleanGf.isNotEmpty()) {
+                        "Los nombres no pueden estar vacíos."
+                    }
+                    val cur = _profile.value ?: return@runCatching
+                    _profile.value = cur.copy(
+                        petName = cleanPet,
+                        girlfriendName = cleanGf,
+                        updatedAt = nowMillis(),
+                    )
+                    saveToDiskLocked()
+                }
+            }
+        }
 
     suspend fun cleanRoomSpot(
         userId: String,
         profile: MoritaProfile,
         fieldKey: String,
-    ): Result<Boolean> {
-        var path = "users/$userId"
-        return try {
-            val allowedKeys = setOf("rugOneClean", "rugTwoClean", "webOneClean", "webTwoClean", "webThreeClean")
-            require(fieldKey in allowedKeys) { "Elemento de sala inválido." }
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid)
-            path = docRef.path
-            val alreadyClean = when (fieldKey) {
-                "rugOneClean" -> profile.rugOneClean
-                "rugTwoClean" -> profile.rugTwoClean
-                "webOneClean" -> profile.webOneClean
-                "webTwoClean" -> profile.webTwoClean
-                else -> profile.webThreeClean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val cur = _profile.value ?: profile
+                val alreadyClean = when (fieldKey) {
+                    "rugOneClean" -> cur.rugOneClean
+                    "rugTwoClean" -> cur.rugTwoClean
+                    "webOneClean" -> cur.webOneClean
+                    "webTwoClean" -> cur.webTwoClean
+                    "webThreeClean" -> cur.webThreeClean
+                    else -> throw IllegalArgumentException("Elemento de sala inválido.")
+                }
+                if (alreadyClean) return@runCatching false
+                val oldStage = cur.growthStage
+                val newXp = (cur.xp + 10L).coerceAtMost(1_000_000L)
+                _profile.value = cur.copy(
+                    rugOneClean = if (fieldKey == "rugOneClean") true else cur.rugOneClean,
+                    rugTwoClean = if (fieldKey == "rugTwoClean") true else cur.rugTwoClean,
+                    webOneClean = if (fieldKey == "webOneClean") true else cur.webOneClean,
+                    webTwoClean = if (fieldKey == "webTwoClean") true else cur.webTwoClean,
+                    webThreeClean = if (fieldKey == "webThreeClean") true else cur.webThreeClean,
+                    xp = newXp,
+                    foodCount = (cur.foodCount + 1L).coerceAtMost(10_000L),
+                    happiness = (cur.happiness + 6L).coerceIn(0L, 100L),
+                    updatedAt = nowMillis(),
+                )
+                saveToDiskLocked()
+                GrowthStage.fromXp(newXp).level > oldStage.level
             }
-            if (alreadyClean) return Result.success(false)
-            val oldStage = profile.growthStage
-            val newXp = (profile.xp + 10L).coerceAtMost(1_000_000L)
-            val newFood = (profile.foodCount + 1L).coerceAtMost(10_000L)
-            val newHappiness = (profile.happiness + 6L).coerceIn(0L, 100L)
-            docRef.update(
-                mapOf(
-                    fieldKey to true,
-                    "xp" to newXp,
-                    "foodCount" to newFood,
-                    "happiness" to newHappiness,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(GrowthStage.fromXp(newXp).level > oldStage.level)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
         }
     }
 
-    suspend fun refreshRoomDust(userId: String): Result<Unit> {
-        var path = "users/$userId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid)
-            path = docRef.path
-            docRef.update(
-                mapOf(
-                    "rugOneClean" to false,
-                    "rugTwoClean" to false,
-                    "webOneClean" to false,
-                    "webTwoClean" to false,
-                    "webThreeClean" to false,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+    suspend fun refreshRoomDust(userId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val cur = _profile.value ?: return@runCatching
+                _profile.value = cur.copy(
+                    rugOneClean = false,
+                    rugTwoClean = false,
+                    webOneClean = false,
+                    webTwoClean = false,
+                    webThreeClean = false,
+                    updatedAt = nowMillis(),
+                )
+                saveToDiskLocked()
+            }
         }
     }
 
@@ -566,61 +389,45 @@ class MoritaRepository(
         userId: String,
         profile: MoritaProfile,
         mission: DailyMission,
-    ): Result<Boolean> {
-        var path = "users/$userId/missions/${mission.id}"
-        return try {
-            val uid = requireUserId(userId)
-            require(mission.id.isNotBlank()) { "ID de misión vacío." }
-            val missionRef = userDoc(uid).collection("missions").document(mission.id)
-            val profileRef = userDoc(uid)
-            path = missionRef.path
-
-            val markDone = !mission.completed
-            val today = todayDateKey()
-            val batch = db.batch()
-            batch.update(
-                missionRef,
-                mapOf(
-                    "completed" to markDone,
-                    "completedDate" to if (markDone) today else "",
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-            val leveledUp = if (markDone) {
-                val oldStage = profile.growthStage
-                val newXp = (profile.xp + mission.xpReward).coerceAtMost(1_000_000L)
-                val newFood = (profile.foodCount + mission.foodReward).coerceAtMost(10_000L)
-                val newHappiness = (profile.happiness + 8L).coerceIn(0L, 100L)
-                batch.update(
-                    profileRef,
-                    mapOf(
-                        "xp" to newXp,
-                        "foodCount" to newFood,
-                        "happiness" to newHappiness,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                )
-                GrowthStage.fromXp(newXp).level > oldStage.level
-            } else {
-                val newXp = (profile.xp - mission.xpReward).coerceAtLeast(0L)
-                val newFood = (profile.foodCount - mission.foodReward).coerceAtLeast(0L)
-                batch.update(
-                    profileRef,
-                    mapOf(
-                        "xp" to newXp,
-                        "foodCount" to newFood,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                )
-                false
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val today = todayDateKey()
+                val markDone = !mission.completed
+                _missions.value = _missions.value.map { m ->
+                    if (m.id == mission.id) {
+                        m.copy(
+                            completed = markDone,
+                            completedDate = if (markDone) today else "",
+                            updatedAt = now,
+                        )
+                    } else {
+                        m
+                    }
+                }
+                val cur = _profile.value ?: profile
+                val leveledUp = if (markDone) {
+                    val oldStage = cur.growthStage
+                    val newXp = (cur.xp + mission.xpReward).coerceAtMost(1_000_000L)
+                    _profile.value = cur.copy(
+                        xp = newXp,
+                        foodCount = (cur.foodCount + mission.foodReward).coerceAtMost(10_000L),
+                        happiness = (cur.happiness + 8L).coerceIn(0L, 100L),
+                        updatedAt = now,
+                    )
+                    GrowthStage.fromXp(newXp).level > oldStage.level
+                } else {
+                    _profile.value = cur.copy(
+                        xp = (cur.xp - mission.xpReward).coerceAtLeast(0L),
+                        foodCount = (cur.foodCount - mission.foodReward).coerceAtLeast(0L),
+                        updatedAt = now,
+                    )
+                    false
+                }
+                saveToDiskLocked()
+                leveledUp
             }
-            batch.commit().await()
-            Result.success(leveledUp)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
         }
     }
 
@@ -630,61 +437,49 @@ class MoritaRepository(
         detail: String,
         category: MissionCategory,
         nextSortOrder: Long,
-    ): Result<Unit> {
-        var path = "users/$userId/missions"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanTitle = title.trim().take(100)
-            val cleanDetail = detail.trim().take(240)
-            require(cleanTitle.isNotEmpty()) { "Escribe el nombre de la misión." }
-            val docRef = userDoc(uid).collection("missions").document()
-            path = docRef.path
-            docRef.set(
-                mapOf(
-                    "title" to cleanTitle,
-                    "detail" to cleanDetail,
-                    "category" to category.name,
-                    "actionType" to when (category) {
-                        MissionCategory.AMOR -> MissionActionType.SAY_LOVE.name
-                        MissionCategory.FOTO -> MissionActionType.SEND_PHOTO.name
-                        MissionCategory.CUIDADO -> MissionActionType.HYGIENE.name
-                        MissionCategory.PERSONAL -> MissionActionType.CHECK.name
-                    },
-                    "xpReward" to 15L,
-                    "foodReward" to 2L,
-                    "completed" to false,
-                    "completedDate" to "",
-                    "customMission" to true,
-                    "sortOrder" to nextSortOrder.coerceIn(0L, 1000L),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val cleanTitle = title.trim().take(100)
+                val cleanDetail = detail.trim().take(240)
+                require(cleanTitle.isNotEmpty()) { "Escribe el nombre de la misión." }
+                val now = nowMillis()
+                val action = when (category) {
+                    MissionCategory.AMOR -> MissionActionType.SAY_LOVE
+                    MissionCategory.FOTO -> MissionActionType.SEND_PHOTO
+                    MissionCategory.CUIDADO -> MissionActionType.HYGIENE
+                    MissionCategory.PERSONAL -> MissionActionType.CHECK
+                }
+                val newMission = DailyMission(
+                    id = newId("m"),
+                    title = cleanTitle,
+                    detail = cleanDetail,
+                    category = category.name,
+                    actionType = action.name,
+                    xpReward = 15L,
+                    foodReward = 2L,
+                    completed = false,
+                    completedDate = "",
+                    customMission = true,
+                    sortOrder = nextSortOrder.coerceIn(0L, 1000L),
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                _missions.value = (_missions.value + newMission).sortedBy { it.sortOrder }
+                saveToDiskLocked()
+            }
         }
     }
 
-    suspend fun deleteMission(userId: String, missionId: String): Result<Unit> {
-        var path = "users/$userId/missions/$missionId"
-        return try {
-            val uid = requireUserId(userId)
-            require(missionId.isNotBlank())
-            val docRef = userDoc(uid).collection("missions").document(missionId)
-            path = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+    suspend fun deleteMission(userId: String, missionId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    _missions.value = _missions.value.filterNot { it.id == missionId }
+                    saveToDiskLocked()
+                }
+            }
         }
-    }
 
     suspend fun logMood(
         userId: String,
@@ -692,48 +487,35 @@ class MoritaRepository(
         mood: MoodType,
         energy: Int,
         note: String,
-    ): Result<Boolean> {
-        var path = "users/$userId/moods"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanNote = note.trim().take(300)
-            val clampedEnergy = energy.coerceIn(1, 5).toLong()
-            val moodRef = userDoc(uid).collection("moods").document()
-            val profileRef = userDoc(uid)
-            path = moodRef.path
-            val oldStage = profile.growthStage
-            val newXp = (profile.xp + 10L).coerceAtMost(1_000_000L)
-            val newFood = (profile.foodCount + 1L).coerceAtMost(10_000L)
-
-            val batch = db.batch()
-            batch.set(
-                moodRef,
-                mapOf(
-                    "mood" to mood.name,
-                    "energy" to clampedEnergy,
-                    "note" to cleanNote,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-            batch.update(
-                profileRef,
-                mapOf(
-                    "currentMood" to mood.name,
-                    "currentMoodNote" to cleanNote,
-                    "currentEnergy" to clampedEnergy,
-                    "xp" to newXp,
-                    "foodCount" to newFood,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-            batch.commit().await()
-            Result.success(GrowthStage.fromXp(newXp).level > oldStage.level)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val cleanNote = note.trim().take(300)
+                val clampedEnergy = energy.coerceIn(1, 5).toLong()
+                val entry = MoodEntry(
+                    id = newId("mood"),
+                    mood = mood.name,
+                    energy = clampedEnergy,
+                    note = cleanNote,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                _moods.value = listOf(entry) + _moods.value
+                val cur = _profile.value ?: profile
+                val oldStage = cur.growthStage
+                val newXp = (cur.xp + 10L).coerceAtMost(1_000_000L)
+                _profile.value = cur.copy(
+                    currentMood = mood.name,
+                    currentMoodNote = cleanNote,
+                    currentEnergy = clampedEnergy,
+                    xp = newXp,
+                    foodCount = (cur.foodCount + 1L).coerceAtMost(10_000L),
+                    updatedAt = now,
+                )
+                saveToDiskLocked()
+                GrowthStage.fromXp(newXp).level > oldStage.level
+            }
         }
     }
 
@@ -744,84 +526,68 @@ class MoritaRepository(
         title: String,
         content: String,
         moodTag: MoodType,
-    ): Result<Boolean> {
-        var path = "users/$userId/notes"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanTitle = title.trim().take(100)
-            val cleanContent = content.trim().take(1500)
-            require(cleanTitle.isNotEmpty() && cleanContent.isNotEmpty()) {
-                "Escribe un título y cómo te sientes."
-            }
-            val notesCol = userDoc(uid).collection("notes")
-            if (noteId.isNullOrBlank()) {
-                val docRef = notesCol.document()
-                path = docRef.path
-                val batch = db.batch()
-                batch.set(
-                    docRef,
-                    mapOf(
-                        "title" to cleanTitle,
-                        "content" to cleanContent,
-                        "moodTag" to moodTag.name,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                )
-                val leveledUp = if (profile != null) {
-                    val oldStage = profile.growthStage
-                    val newXp = (profile.xp + 12L).coerceAtMost(1_000_000L)
-                    val newFood = (profile.foodCount + 1L).coerceAtMost(10_000L)
-                    batch.update(
-                        userDoc(uid),
-                        mapOf(
-                            "xp" to newXp,
-                            "foodCount" to newFood,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val cleanTitle = title.trim().take(100)
+                val cleanContent = content.trim().take(1500)
+                require(cleanTitle.isNotEmpty() && cleanContent.isNotEmpty()) {
+                    "Escribe un título y cómo te sientes."
+                }
+                val leveledUp = if (noteId.isNullOrBlank()) {
+                    val created = FeelingNote(
+                        id = newId("note"),
+                        title = cleanTitle,
+                        content = cleanContent,
+                        moodTag = moodTag.name,
+                        createdAt = now,
+                        updatedAt = now,
                     )
-                    GrowthStage.fromXp(newXp).level > oldStage.level
+                    _notes.value = listOf(created) + _notes.value
+                    val cur = _profile.value ?: profile
+                    if (cur != null) {
+                        val oldStage = cur.growthStage
+                        val newXp = (cur.xp + 12L).coerceAtMost(1_000_000L)
+                        _profile.value = cur.copy(
+                            xp = newXp,
+                            foodCount = (cur.foodCount + 1L).coerceAtMost(10_000L),
+                            updatedAt = now,
+                        )
+                        GrowthStage.fromXp(newXp).level > oldStage.level
+                    } else {
+                        false
+                    }
                 } else {
+                    _notes.value = _notes.value.map { n ->
+                        if (n.id == noteId) {
+                            n.copy(
+                                title = cleanTitle,
+                                content = cleanContent,
+                                moodTag = moodTag.name,
+                                updatedAt = now,
+                            )
+                        } else {
+                            n
+                        }
+                    }.sortedByDescending { it.updatedAt ?: it.createdAt ?: 0L }
                     false
                 }
-                batch.commit().await()
-                Result.success(leveledUp)
-            } else {
-                val docRef = notesCol.document(noteId)
-                path = docRef.path
-                docRef.update(
-                    mapOf(
-                        "title" to cleanTitle,
-                        "content" to cleanContent,
-                        "moodTag" to moodTag.name,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                ).await()
-                Result.success(false)
+                saveToDiskLocked()
+                leveledUp
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
         }
     }
 
-    suspend fun deleteNote(userId: String, noteId: String): Result<Unit> {
-        var path = "users/$userId/notes/$noteId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid).collection("notes").document(noteId)
-            path = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+    suspend fun deleteNote(userId: String, noteId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    _notes.value = _notes.value.filterNot { it.id == noteId }
+                    saveToDiskLocked()
+                }
+            }
         }
-    }
 
     suspend fun addComfortItem(
         userId: String,
@@ -829,120 +595,95 @@ class MoritaRepository(
         detail: String,
         category: ComfortCategory,
         neededNow: Boolean,
-    ): Result<Unit> {
-        var path = "users/$userId/comforts"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanTitle = title.trim().take(100)
-            val cleanDetail = detail.trim().take(300)
-            require(cleanTitle.isNotEmpty()) { "Escribe qué te haría sentir mejor." }
-            val docRef = userDoc(uid).collection("comforts").document()
-            path = docRef.path
-            docRef.set(
-                mapOf(
-                    "title" to cleanTitle,
-                    "detail" to cleanDetail,
-                    "category" to category.name,
-                    "neededNow" to neededNow,
-                    "fulfilled" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val cleanTitle = title.trim().take(100)
+                val cleanDetail = detail.trim().take(300)
+                require(cleanTitle.isNotEmpty()) { "Escribe qué te haría sentir mejor." }
+                val created = ComfortItem(
+                    id = newId("c"),
+                    title = cleanTitle,
+                    detail = cleanDetail,
+                    category = category.name,
+                    neededNow = neededNow,
+                    fulfilled = false,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                _comforts.value = listOf(created) + _comforts.value
+                saveToDiskLocked()
+            }
         }
     }
 
-    suspend fun toggleComfortNeeded(userId: String, item: ComfortItem): Result<Unit> {
-        var path = "users/$userId/comforts/${item.id}"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid).collection("comforts").document(item.id)
-            path = docRef.path
-            docRef.update(
-                mapOf(
-                    "neededNow" to !item.neededNow,
-                    "fulfilled" to false,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+    suspend fun toggleComfortNeeded(userId: String, item: ComfortItem): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    val now = nowMillis()
+                    _comforts.value = _comforts.value.map { c ->
+                        if (c.id == item.id) {
+                            c.copy(neededNow = !item.neededNow, fulfilled = false, updatedAt = now)
+                        } else {
+                            c
+                        }
+                    }
+                    saveToDiskLocked()
+                }
+            }
         }
-    }
 
     suspend fun toggleComfortFulfilled(
         userId: String,
         profile: MoritaProfile,
         item: ComfortItem,
-    ): Result<Boolean> {
-        var path = "users/$userId/comforts/${item.id}"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid).collection("comforts").document(item.id)
-            path = docRef.path
-            val nowFulfilled = !item.fulfilled
-            val batch = db.batch()
-            batch.update(
-                docRef,
-                mapOf(
-                    "fulfilled" to nowFulfilled,
-                    "neededNow" to if (nowFulfilled) false else item.neededNow,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-            val leveledUp = if (nowFulfilled) {
-                val oldStage = profile.growthStage
-                val newXp = (profile.xp + 12L).coerceAtMost(1_000_000L)
-                val newFood = (profile.foodCount + 1L).coerceAtMost(10_000L)
-                val newHappiness = (profile.happiness + 10L).coerceIn(0L, 100L)
-                batch.update(
-                    userDoc(uid),
-                    mapOf(
-                        "xp" to newXp,
-                        "foodCount" to newFood,
-                        "happiness" to newHappiness,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ),
-                )
-                GrowthStage.fromXp(newXp).level > oldStage.level
-            } else {
-                false
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val nowFulfilled = !item.fulfilled
+                _comforts.value = _comforts.value.map { c ->
+                    if (c.id == item.id) {
+                        c.copy(
+                            fulfilled = nowFulfilled,
+                            neededNow = if (nowFulfilled) false else item.neededNow,
+                            updatedAt = now,
+                        )
+                    } else {
+                        c
+                    }
+                }
+                val cur = _profile.value ?: profile
+                val leveledUp = if (nowFulfilled) {
+                    val oldStage = cur.growthStage
+                    val newXp = (cur.xp + 12L).coerceAtMost(1_000_000L)
+                    _profile.value = cur.copy(
+                        xp = newXp,
+                        foodCount = (cur.foodCount + 1L).coerceAtMost(10_000L),
+                        happiness = (cur.happiness + 10L).coerceIn(0L, 100L),
+                        updatedAt = now,
+                    )
+                    GrowthStage.fromXp(newXp).level > oldStage.level
+                } else {
+                    false
+                }
+                saveToDiskLocked()
+                leveledUp
             }
-            batch.commit().await()
-            Result.success(leveledUp)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
         }
     }
 
-    suspend fun deleteComfortItem(userId: String, itemId: String): Result<Unit> {
-        var path = "users/$userId/comforts/$itemId"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = userDoc(uid).collection("comforts").document(itemId)
-            path = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+    suspend fun deleteComfortItem(userId: String, itemId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                runCatching {
+                    _comforts.value = _comforts.value.filterNot { it.id == itemId }
+                    saveToDiskLocked()
+                }
+            }
         }
-    }
 
     suspend fun updateFrame(
         userId: String,
@@ -951,30 +692,193 @@ class MoritaRepository(
         caption: String,
         presetArt: PresetFrameArt,
         localPhotoName: String,
-    ): Result<Unit> {
-        var path = "users/$userId/frames/$frameId"
-        return try {
-            val uid = requireUserId(userId)
-            val cleanTitle = title.trim().take(80).ifEmpty { "Recuerdo" }
-            val cleanCaption = caption.trim().take(300)
-            val cleanLocalName = localPhotoName.trim().take(120)
-            val docRef = userDoc(uid).collection("frames").document(frameId)
-            path = docRef.path
-            docRef.update(
-                mapOf(
-                    "title" to cleanTitle,
-                    "caption" to cleanCaption,
-                    "presetArt" to presetArt.name,
-                    "localPhotoName" to cleanLocalName,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val now = nowMillis()
+                val cleanTitle = title.trim().take(80).ifEmpty { "Recuerdo" }
+                val cleanCaption = caption.trim().take(300)
+                val cleanLocalName = localPhotoName.trim().take(120)
+                _frames.value = _frames.value.map { f ->
+                    if (f.id == frameId) {
+                        f.copy(
+                            title = cleanTitle,
+                            caption = cleanCaption,
+                            presetArt = presetArt.name,
+                            localPhotoName = cleanLocalName,
+                            updatedAt = now,
+                        )
+                    } else {
+                        f
+                    }
+                }.sortedBy { it.slotIndex }
+                saveToDiskLocked()
+            }
         }
+    }
+
+    private fun <T> JSONArray.toList(mapper: (JSONObject) -> T): List<T> =
+        (0 until length()).mapNotNull { i -> optJSONObject(i)?.let(mapper) }
+
+    private fun MoritaProfile.toJson() = JSONObject().apply {
+        put("id", id)
+        put("userId", userId)
+        put("petName", petName)
+        put("girlfriendName", girlfriendName)
+        put("xp", xp)
+        put("foodCount", foodCount)
+        put("hunger", hunger)
+        put("happiness", happiness)
+        put("currentMood", currentMood)
+        put("currentMoodNote", currentMoodNote)
+        put("currentEnergy", currentEnergy)
+        put("lastMissionResetDate", lastMissionResetDate)
+        put("streakDays", streakDays)
+        put("rugOneClean", rugOneClean)
+        put("rugTwoClean", rugTwoClean)
+        put("webOneClean", webOneClean)
+        put("webTwoClean", webTwoClean)
+        put("webThreeClean", webThreeClean)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toProfile(fallbackUserId: String) = MoritaProfile(
+        id = optString("id", fallbackUserId),
+        userId = optString("userId", fallbackUserId),
+        petName = optString("petName", "Morita"),
+        girlfriendName = optString("girlfriendName", "Bonita"),
+        xp = optLong("xp", 0L),
+        foodCount = optLong("foodCount", 4L),
+        hunger = optLong("hunger", 68L),
+        happiness = optLong("happiness", 82L),
+        currentMood = optString("currentMood", MoodType.ENAMORADA.name),
+        currentMoodNote = optString("currentMoodNote", ""),
+        currentEnergy = optLong("currentEnergy", 4L),
+        lastMissionResetDate = optString("lastMissionResetDate", ""),
+        streakDays = optLong("streakDays", 1L),
+        rugOneClean = optBoolean("rugOneClean", false),
+        rugTwoClean = optBoolean("rugTwoClean", false),
+        webOneClean = optBoolean("webOneClean", false),
+        webTwoClean = optBoolean("webTwoClean", false),
+        webThreeClean = optBoolean("webThreeClean", false),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private fun DailyMission.toJson() = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("detail", detail)
+        put("category", category)
+        put("actionType", actionType)
+        put("xpReward", xpReward)
+        put("foodReward", foodReward)
+        put("completed", completed)
+        put("completedDate", completedDate)
+        put("customMission", customMission)
+        put("sortOrder", sortOrder)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toMission() = DailyMission(
+        id = optString("id", ""),
+        title = optString("title", ""),
+        detail = optString("detail", ""),
+        category = optString("category", MissionCategory.CUIDADO.name),
+        actionType = optString("actionType", MissionActionType.CHECK.name),
+        xpReward = optLong("xpReward", 15L),
+        foodReward = optLong("foodReward", 2L),
+        completed = optBoolean("completed", false),
+        completedDate = optString("completedDate", ""),
+        customMission = optBoolean("customMission", false),
+        sortOrder = optLong("sortOrder", 0L),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private fun MoodEntry.toJson() = JSONObject().apply {
+        put("id", id)
+        put("mood", mood)
+        put("energy", energy)
+        put("note", note)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toMoodEntry() = MoodEntry(
+        id = optString("id", ""),
+        mood = optString("mood", MoodType.TRANQUILA.name),
+        energy = optLong("energy", 3L),
+        note = optString("note", ""),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private fun FeelingNote.toJson() = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("content", content)
+        put("moodTag", moodTag)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toNote() = FeelingNote(
+        id = optString("id", ""),
+        title = optString("title", ""),
+        content = optString("content", ""),
+        moodTag = optString("moodTag", MoodType.TRANQUILA.name),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private fun ComfortItem.toJson() = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("detail", detail)
+        put("category", category)
+        put("neededNow", neededNow)
+        put("fulfilled", fulfilled)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toComfortItem() = ComfortItem(
+        id = optString("id", ""),
+        title = optString("title", ""),
+        detail = optString("detail", ""),
+        category = optString("category", ComfortCategory.CARINO.name),
+        neededNow = optBoolean("neededNow", false),
+        fulfilled = optBoolean("fulfilled", false),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private fun PhotoFrame.toJson() = JSONObject().apply {
+        put("id", id)
+        put("slotIndex", slotIndex)
+        put("title", title)
+        put("caption", caption)
+        put("presetArt", presetArt)
+        put("localPhotoName", localPhotoName)
+        createdAt?.let { put("createdAt", it) }
+        updatedAt?.let { put("updatedAt", it) }
+    }
+
+    private fun JSONObject.toPhotoFrame() = PhotoFrame(
+        id = optString("id", ""),
+        slotIndex = optLong("slotIndex", 0L),
+        title = optString("title", ""),
+        caption = optString("caption", ""),
+        presetArt = optString("presetArt", PresetFrameArt.SUNSET.name),
+        localPhotoName = optString("localPhotoName", ""),
+        createdAt = if (has("createdAt")) optLong("createdAt") else null,
+        updatedAt = if (has("updatedAt")) optLong("updatedAt") else null,
+    )
+
+    private companion object {
+        const val FILE_NAME = "lumar_data_v1.json"
     }
 }

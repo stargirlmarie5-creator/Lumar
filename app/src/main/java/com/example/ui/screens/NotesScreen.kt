@@ -51,8 +51,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.FeelingNote
 import com.example.data.MoodType
 import com.example.data.MoritaProfile
-import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -168,7 +168,7 @@ fun NotesScreen(
                 }
             } else {
                 items(filteredNotes, key = { it.id }) { note ->
-                    val ts = (note.updatedAt ?: note.createdAt ?: Timestamp.now()).toDate()
+                    val ts = Date(note.updatedAt ?: note.createdAt ?: System.currentTimeMillis())
                     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     Surface(
                         shape = RoundedCornerShape(22.dp),

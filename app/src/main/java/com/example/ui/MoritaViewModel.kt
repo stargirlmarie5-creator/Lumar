@@ -22,7 +22,6 @@ import com.example.data.PhotoFrame
 import com.example.data.PresetFrameArt
 import com.example.data.SnackType
 import com.example.data.UiState
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -96,13 +95,9 @@ class MoritaViewModel(
     private fun <T> Flow<T>.toUiState(label: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing $label", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "Error cargando datos"))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing $label", error)
+                emit(UiState.Error(error.localizedMessage ?: "Error cargando datos"))
             }
             .stateIn(
                 scope = viewModelScope,
