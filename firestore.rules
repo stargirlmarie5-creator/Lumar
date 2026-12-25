@@ -1,0 +1,251 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMoodCode(mood) {
+      return mood in ['RADIANTE', 'TRANQUILA', 'ENAMORADA', 'SENSIBLE', 'CANSADA', 'ANSIOSA', 'ENOJADITA', 'SUENO'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMoritaProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.petName is string && data.petName.size() >= 1 && data.petName.size() <= 30 &&
+             data.girlfriendName is string && data.girlfriendName.size() >= 1 && data.girlfriendName.size() <= 30 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 1000000 &&
+             data.foodCount is int && data.foodCount >= 0 && data.foodCount <= 10000 &&
+             data.hunger is int && data.hunger >= 0 && data.hunger <= 100 &&
+             data.happiness is int && data.happiness >= 0 && data.happiness <= 100 &&
+             isValidMoodCode(data.currentMood) &&
+             data.currentMoodNote is string && data.currentMoodNote.size() <= 300 &&
+             data.currentEnergy is int && data.currentEnergy >= 1 && data.currentEnergy <= 5 &&
+             data.lastMissionResetDate is string && data.lastMissionResetDate.size() <= 16 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+             data.rugOneClean is bool &&
+             data.rugTwoClean is bool &&
+             data.webOneClean is bool &&
+             data.webTwoClean is bool &&
+             data.webThreeClean is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyMission(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.detail is string && data.detail.size() <= 240 &&
+             data.category in ['CUIDADO', 'AMOR', 'FOTO', 'PERSONAL'] &&
+             data.actionType in ['CHECK', 'SAY_LOVE', 'SEND_PHOTO', 'HYGIENE'] &&
+             data.xpReward is int && data.xpReward >= 1 && data.xpReward <= 100 &&
+             data.foodReward is int && data.foodReward >= 1 && data.foodReward <= 20 &&
+             data.completed is bool &&
+             data.completedDate is string && data.completedDate.size() <= 16 &&
+             data.customMission is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMoodEntry(data) {
+      return isValidMoodCode(data.mood) &&
+             data.energy is int && data.energy >= 1 && data.energy <= 5 &&
+             data.note is string && data.note.size() <= 400 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeelingNote(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1500 &&
+             isValidMoodCode(data.moodTag) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidComfortItem(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.detail is string && data.detail.size() <= 300 &&
+             data.category in ['CARINO', 'DETALLE', 'PLAN', 'CALMA'] &&
+             data.neededNow is bool &&
+             data.fulfilled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPhotoFrame(data) {
+      return data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 2 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.caption is string && data.caption.size() <= 300 &&
+             data.presetArt in ['SUNSET', 'COZY', 'STARS'] &&
+             data.localPhotoName is string && data.localPhotoName.size() <= 120 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'petName', 'girlfriendName', 'xp', 'foodCount', 'hunger', 'happiness',
+                         'currentMood', 'currentMoodNote', 'currentEnergy', 'lastMissionResetDate', 'streakDays',
+                         'rugOneClean', 'rugTwoClean', 'webOneClean', 'webTwoClean', 'webThreeClean',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'petName', 'girlfriendName', 'xp', 'foodCount', 'hunger', 'happiness',
+                         'currentMood', 'currentMoodNote', 'currentEnergy', 'lastMissionResetDate', 'streakDays',
+                         'rugOneClean', 'rugTwoClean', 'webOneClean', 'webTwoClean', 'webThreeClean',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMoritaProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidMoritaProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'petName', 'girlfriendName', 'xp', 'foodCount', 'hunger', 'happiness',
+                         'currentMood', 'currentMoodNote', 'currentEnergy', 'lastMissionResetDate', 'streakDays',
+                         'rugOneClean', 'rugTwoClean', 'webOneClean', 'webTwoClean', 'webThreeClean',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /missions/{missionId} {
+        allow get: if isOwner(userId) && isValidId(missionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(missionId) &&
+                         incoming().keys().hasAll([
+                           'title', 'detail', 'category', 'actionType', 'xpReward', 'foodReward',
+                           'completed', 'completedDate', 'customMission', 'sortOrder', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'detail', 'category', 'actionType', 'xpReward', 'foodReward',
+                           'completed', 'completedDate', 'customMission', 'sortOrder', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDailyMission(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(missionId) &&
+                         isValidDailyMission(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'detail', 'category', 'actionType', 'xpReward', 'foodReward',
+                           'completed', 'completedDate', 'sortOrder', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(missionId);
+      }
+
+      match /moods/{moodId} {
+        allow get: if isOwner(userId) && isValidId(moodId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(moodId) &&
+                         incoming().keys().hasAll(['mood', 'energy', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['mood', 'energy', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidMoodEntry(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(moodId) &&
+                         isValidMoodEntry(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['mood', 'energy', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(moodId);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['title', 'content', 'moodTag', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'content', 'moodTag', 'createdAt', 'updatedAt']) &&
+                         isValidFeelingNote(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidFeelingNote(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'moodTag', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      match /comforts/{comfortId} {
+        allow get: if isOwner(userId) && isValidId(comfortId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(comfortId) &&
+                         incoming().keys().hasAll(['title', 'detail', 'category', 'neededNow', 'fulfilled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'detail', 'category', 'neededNow', 'fulfilled', 'createdAt', 'updatedAt']) &&
+                         isValidComfortItem(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(comfortId) &&
+                         isValidComfortItem(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'detail', 'category', 'neededNow', 'fulfilled', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(comfortId);
+      }
+
+      match /frames/{frameId} {
+        allow get: if isOwner(userId) && isValidId(frameId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(frameId) &&
+                         incoming().keys().hasAll(['slotIndex', 'title', 'caption', 'presetArt', 'localPhotoName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['slotIndex', 'title', 'caption', 'presetArt', 'localPhotoName', 'createdAt', 'updatedAt']) &&
+                         isValidPhotoFrame(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(frameId) &&
+                         isValidPhotoFrame(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().slotIndex == existing().slotIndex &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'presetArt', 'localPhotoName', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(frameId);
+      }
+    }
+  }
+}

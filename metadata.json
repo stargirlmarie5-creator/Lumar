@@ -1,0 +1,6 @@
+{
+  "name": "Lumar",
+  "description": "App interactiva hecha para ti: estado de ánimo, notas, qué necesitas hoy, misiones diarias y tu monstruito morado.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

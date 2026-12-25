@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "MoritaProfile": {
+      "title": "MoritaProfile",
+      "description": "User profile, purple monster pet growth state, current girlfriend mood, and living room cleaning state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "petName": { "type": "string", "description": "Name of the purple baby monster" },
+        "girlfriendName": { "type": "string", "description": "Display nickname for the girlfriend" },
+        "xp": { "type": "integer", "description": "Cumulative growth XP" },
+        "foodCount": { "type": "integer", "description": "Available snacks to feed Morita" },
+        "hunger": { "type": "integer", "description": "Fullness meter 0-100" },
+        "happiness": { "type": "integer", "description": "Happiness meter 0-100" },
+        "currentMood": {
+          "type": "string",
+          "enum": ["RADIANTE", "TRANQUILA", "ENAMORADA", "SENSIBLE", "CANSADA", "ANSIOSA", "ENOJADITA", "SUENO"]
+        },
+        "currentMoodNote": { "type": "string" },
+        "currentEnergy": { "type": "integer", "description": "Energy level 1-5" },
+        "lastMissionResetDate": { "type": "string" },
+        "streakDays": { "type": "integer" },
+        "rugOneClean": { "type": "boolean" },
+        "rugTwoClean": { "type": "boolean" },
+        "webOneClean": { "type": "boolean" },
+        "webTwoClean": { "type": "boolean" },
+        "webThreeClean": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId", "petName", "girlfriendName", "xp", "foodCount", "hunger", "happiness",
+        "currentMood", "currentMoodNote", "currentEnergy", "lastMissionResetDate", "streakDays",
+        "rugOneClean", "rugTwoClean", "webOneClean", "webTwoClean", "webThreeClean",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DailyMission": {
+      "title": "DailyMission",
+      "description": "Daily care mission that awards XP and food for Morita.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "category": { "type": "string", "enum": ["CUIDADO", "AMOR", "FOTO", "PERSONAL"] },
+        "actionType": { "type": "string", "enum": ["CHECK", "SAY_LOVE", "SEND_PHOTO", "HYGIENE"] },
+        "xpReward": { "type": "integer" },
+        "foodReward": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "completedDate": { "type": "string" },
+        "customMission": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "title", "detail", "category", "actionType", "xpReward", "foodReward",
+        "completed", "completedDate", "customMission", "sortOrder", "createdAt", "updatedAt"
+      ]
+    },
+    "MoodEntry": {
+      "title": "MoodEntry",
+      "description": "Logged mood check-in for the girlfriend mood timeline.",
+      "type": "object",
+      "properties": {
+        "mood": {
+          "type": "string",
+          "enum": ["RADIANTE", "TRANQUILA", "ENAMORADA", "SENSIBLE", "CANSADA", "ANSIOSA", "ENOJADITA", "SUENO"]
+        },
+        "energy": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["mood", "energy", "note", "createdAt", "updatedAt"]
+    },
+    "FeelingNote": {
+      "title": "FeelingNote",
+      "description": "Personal journal note expressing feelings.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "moodTag": {
+          "type": "string",
+          "enum": ["RADIANTE", "TRANQUILA", "ENAMORADA", "SENSIBLE", "CANSADA", "ANSIOSA", "ENOJADITA", "SUENO"]
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["title", "content", "moodTag", "createdAt", "updatedAt"]
+    },
+    "ComfortItem": {
+      "title": "ComfortItem",
+      "description": "Ideas for what would make her feel better.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "category": { "type": "string", "enum": ["CARINO", "DETALLE", "PLAN", "CALMA"] },
+        "neededNow": { "type": "boolean" },
+        "fulfilled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["title", "detail", "category", "neededNow", "fulfilled", "createdAt", "updatedAt"]
+    },
+    "PhotoFrame": {
+      "title": "PhotoFrame",
+      "description": "Interactive framed memory hanging in Morita's living room.",
+      "type": "object",
+      "properties": {
+        "slotIndex": { "type": "integer" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "presetArt": { "type": "string", "enum": ["SUNSET", "COZY", "STARS"] },
+        "localPhotoName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["slotIndex", "title", "caption", "presetArt", "localPhotoName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/MoritaProfile" },
+      "description": "User profile, pet growth status, current mood, and room chores."
+    },
+    "/users/{userId}/missions/{missionId}": {
+      "schema": { "$ref": "#/entities/DailyMission" },
+      "description": "User-owned daily missions."
+    },
+    "/users/{userId}/moods/{moodId}": {
+      "schema": { "$ref": "#/entities/MoodEntry" },
+      "description": "User-owned mood history entries."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/FeelingNote" },
+      "description": "User-owned feelings notes."
+    },
+    "/users/{userId}/comforts/{comfortId}": {
+      "schema": { "$ref": "#/entities/ComfortItem" },
+      "description": "User-owned comfort wishlist items."
+    },
+    "/users/{userId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/PhotoFrame" },
+      "description": "User-owned living room photo frames."
+    }
+  }
+}
