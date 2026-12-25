@@ -43,7 +43,6 @@ jobs:
           done
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "No se encontro sdkmanager; buscando en $SDK_ROOT/cmdline-tools"
             SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
 
@@ -55,7 +54,7 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0" || true
           else
-            echo "Aviso: sdkmanager no encontrado, se dejara que Gradle use el SDK disponible en $SDK_ROOT"
+            echo "Aviso: sdkmanager no encontrado, se usara el SDK disponible en $SDK_ROOT"
           fi
 
       - name: Preparar keystore de debug
@@ -67,12 +66,21 @@ jobs:
             keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Dar permisos a gradlew
-        run: chmod +x gradlew
-
       - name: Compilar APK
         run: |
-          ./gradlew :app:assembleDebug \
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Usando gradlew del repositorio"
+            chmod +x gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            echo "gradlew o gradle-wrapper.jar no estan en el repositorio; descargando Gradle 9.3.1..."
+            curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+            unzip -q -o /tmp/gradle.zip -d /tmp/gradle
+            rm -f /tmp/gradle.zip
+            GRADLE_CMD="/tmp/gradle/gradle-9.3.1/bin/gradle"
+          fi
+
+          "$GRADLE_CMD" :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
