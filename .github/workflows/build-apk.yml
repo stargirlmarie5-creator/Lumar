@@ -102,6 +102,16 @@ jobs:
             keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          SHA1_FP="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -i 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' | head -n 1 || true)"
+          echo "SHA-1 de firma del APK: $SHA1_FP"
+          {
+            echo "### Firma del APK (SHA-1)"
+            echo ""
+            echo "\`$SHA1_FP\`"
+            echo ""
+            echo "Si Google Sign-In no deja entrar, agrega este SHA-1 en **Firebase Console → Configuracion del proyecto → Tu app Android (\`com.aistudio.morita.qkvbzm\`)**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Compilar APK
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
